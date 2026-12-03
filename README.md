@@ -13,6 +13,8 @@ Press Print, select, annotate, done. Every screenshot stays in one window, and e
 - **Annotations stay objects:** select, move, resize and restyle arrows, boxes and texts at any time. **Ctrl+C / Ctrl+V** copies annotations, even into another screenshot.
 - **Editable text:** double-click to change it later. Pick any font, bold / italic / underline, left / center / right, fill and frame.
 - **Tools:** rectangle, ellipse, line, arrow, freehand, highlighter (also on dark backgrounds), text, numbered steps, pixelate, **cover** (fills with the surrounding background so text disappears without a trace), crop, and an eyedropper.
+- **Rotate & flip:** turn the screenshot left/right or mirror it; arrows, boxes and steps move along and keep pointing at the same thing, text stays readable. Undoable.
+- **Window size:** the editor grows so a new screenshot fits at 100 % (never larger than the screen, never shrinks by itself), so flipping through tabs doesn't make it jump. Can be switched off in Settings.
 - **Quick capture:** drag a region or click a window, with a magnifier for pixel-exact edges. Also active window, a single monitor, all monitors, repeat last region, and a **delay** with a countdown in the tray, for capturing open menus.
 - **Nothing gets lost:** open screenshots survive quitting, reboots and crashes. Save editable `.leafshot` files and continue another day.
 - **Fast:** stays in the background; a hotkey press is handed over in about 40 ms.
@@ -79,6 +81,8 @@ The same actions are available from the command line: `leafshot region|window|fu
 - Drag a thumbnail from the left-hand strip straight into mail, a chat or the file manager.
 
 **View:** Ctrl+wheel zoom · middle-drag to pan · Ctrl+0 fit · Ctrl+1 100%
+
+**Rotate / flip:** Ctrl+Shift+L rotate left · Ctrl+Shift+R rotate right · flip horizontally/vertically in the Edit menu or the rotate button
 
 **Clear the list:** the trash button next to "Screenshots (n)" above the thumbnails (or Ctrl+Shift+W, or File → Close all screenshots) closes every open screenshot. It asks once if any have unsaved annotations. Right-click a thumbnail for "Close all others".
 

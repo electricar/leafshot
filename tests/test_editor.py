@@ -7,7 +7,7 @@ os.environ["HOME"] = tempfile.mkdtemp()
 os.environ["XDG_CONFIG_HOME"] = os.path.join(os.environ["HOME"], ".config")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer  # noqa: E402
+from PyQt6.QtCore import QSize, QEvent, QPoint, QPointF, Qt, QTimer  # noqa: E402
 from PyQt6.QtGui import QColor, QGuiApplication, QImage, QMouseEvent, QPainter  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
@@ -625,6 +625,102 @@ check(k in _P._PNG_CACHE, "screenshot PNG encoded once and cached")
 t0 = _t.perf_counter(); ed._session_dirty.add(big); ed.flush_session(); ed.store.wait()
 check(_t.perf_counter() - t0 < 0.15, "later saves reuse the cached PNG (fast)")
 ed.close_doc(big, ask=False)
+
+# --- rotate / flip: picture and annotations move together ------------------------------------
+from leafshot.document import AddCommand  # noqa: E402
+rd = ed.add_document(mk_image(800, 500))
+QTest.qWait(50)
+
+
+def put(state):
+    it = I.make_item(state)
+    rd.undo.push(AddCommand(rd.scene, [it], already_added=False))
+    return it
+
+
+base = {"x": 0, "y": 0, "z": 1}
+r_it = put(dict(I.RectItem().get_state(), x=100, y=100, rect=[0, 0, 200, 80]))
+a_it = put(dict(I.ArrowItem().get_state(), x=50, y=50, p1=[0, 0], p2=[100, 90]))
+s_it = put(dict(I.StepItem().get_state(), x=700, y=400, number=1))
+t_it = put(dict(I.TextItem().get_state(), x=600, y=60, text="Hello"))
+t_center = t_it.mapToScene(t_it.boundingRect().center())
+before = {id(i): i.get_state() for i in (r_it, a_it, s_it, t_it)}
+
+
+def near(p, x, y):
+    return abs(p.x() - x) < 0.6 and abs(p.y() - y) < 0.6
+
+
+ed.transform_image("rot_right")
+check(rd.background.size() == QSize(500, 800), "rotate right turns 800x500 into 500x800")
+check(QColor(rd.background.pixel(360, 200)).name() == "#333333", "picture content rotated")
+check(near(r_it.mapToScene(r_it.rect.topLeft()), 320, 100) and
+      abs(r_it.rect.width() - 80) < 0.6 and abs(r_it.rect.height() - 200) < 0.6,
+      "rectangle follows the picture (now tall)")
+check(near(a_it.mapToScene(a_it.p1), 450, 50) and near(a_it.mapToScene(a_it.p2), 360, 150),
+      "arrow still points at the same spot")
+check(near(s_it.pos(), 100, 700), "step marker moves along")
+tc = t_it.mapToScene(t_it.boundingRect().center())
+check(near(tc, 500 - t_center.y(), t_center.x()) and t_it.rotation() == 0,
+      "text moves with the picture but stays upright")
+check(rd.undo.undoText() == "Rotate right", "rotation is one undo step")
+rd.undo.undo()
+check(rd.background.size() == QSize(800, 500) and
+      all(i.get_state() == before[id(i)] for i in (r_it, a_it, s_it, t_it)),
+      "Ctrl+Z restores picture and every annotation exactly")
+rd.undo.redo()
+ed.transform_image("rot_left")
+check(rd.background.size() == QSize(800, 500) and
+      QColor(rd.background.pixel(150, 140)).name() == "#333333", "rotate left undoes rotate right")
+check(near(a_it.mapToScene(a_it.p2), 150, 140) and near(s_it.pos(), 700, 400),
+      "annotations back where they were")
+ed.transform_image("flip_h")
+check(QColor(rd.background.pixel(800 - 150, 140)).name() == "#333333", "flip horizontally mirrors")
+check(near(a_it.mapToScene(a_it.p2), 650, 140) and near(r_it.mapToScene(r_it.rect.topLeft()), 500, 100),
+      "flip moves annotations to the mirrored spot")
+ed.transform_image("flip_v")
+check(QColor(rd.background.pixel(650, 500 - 140)).name() == "#333333", "flip vertically mirrors")
+check(near(s_it.pos(), 100, 100), "step mirrored on both axes")
+for _ in range(4):
+    rd.undo.undo()
+check(all(i.get_state() == before[id(i)] for i in (r_it, a_it, s_it, t_it)),
+      "four undos bring back the original")
+check(ed.a_rot_left.isEnabled() and ed.a_flip_v.isEnabled(), "rotate/flip enabled with a screenshot")
+ed.close_doc(rd, ask=False)
+
+# --- window grows so screenshots show at 100 %, never shrinks by itself -------------------------
+ed.settings.set("window_fit", "grow")
+ed.resize(900, 600)
+QTest.qWait(50)
+w0, h0 = ed.width(), ed.height()
+big = ed.add_document(mk_image(1200, 650))
+QTest.qWait(150)
+check(ed.width() > w0 and ed.height() > h0, f"window grew for a big screenshot ({w0}x{h0} -> {ed.width()}x{ed.height()})")
+check(abs(big.view.zoom() - 1.0) < 1e-6, f"big screenshot shown at 100 % ({big.view.zoom():.2f})")
+avail = ed.screen().availableGeometry()
+check(avail.contains(ed.frameGeometry()), "window stays on screen")
+w1, h1 = ed.width(), ed.height()
+small = ed.add_document(mk_image(300, 200))
+QTest.qWait(150)
+check((ed.width(), ed.height()) == (w1, h1), "smaller screenshot doesn't shrink the window")
+ed.session.setCurrentRow(ed.docs.index(big))
+QTest.qWait(100)
+check((ed.width(), ed.height()) == (w1, h1), "flipping through tabs keeps the size")
+huge = ed.add_document(mk_image(4000, 3000))
+QTest.qWait(150)
+check(avail.contains(ed.frameGeometry()) and huge.view.zoom() < 1.0,
+      "screenshot larger than the screen: window max screen size, image fitted")
+ed.settings.set("window_fit", "keep")
+ed.resize(900, 600)
+QTest.qWait(50)
+k = ed.add_document(mk_image(1200, 650))
+QTest.qWait(150)
+check((ed.width(), ed.height()) == (900, 600) and k.view.zoom() < 1.0, "'Keep my window size' leaves it alone")
+ed.settings.set("window_fit", "grow")
+for d in (big, small, huge, k):
+    ed.close_doc(d, ask=False)
+ed.resize(1100, 750)
+QTest.qWait(50)
 
 # --- close all / clear the list ------------------------------------------------------------
 ed.flush_session(complete=True)
