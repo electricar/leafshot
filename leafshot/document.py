@@ -4,7 +4,7 @@ import time
 import uuid
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap, QUndoCommand, QUndoStack
+from PyQt6.QtGui import QBrush, QColor, QImage, QTransform, QPainter, QPen, QPixmap, QUndoCommand, QUndoStack
 from PyQt6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 
 from . import items as I
@@ -91,6 +91,88 @@ class CropCommand(QUndoCommand):
         d = QPointF(self.rect.topLeft())
         for it in self.doc.annotations():
             it.setPos(it.pos() + d)
+
+
+class TransformCommand(QUndoCommand):
+    """Rotate left/right or flip horizontally/vertically: the screenshot and every
+    annotation move together, so arrows still point at the same thing. Text stays
+    readable (it moves with the picture but is never rotated or mirrored)."""
+    LABELS = {"rot_left": "Rotate left", "rot_right": "Rotate right",
+              "flip_h": "Flip horizontally", "flip_v": "Flip vertically"}
+
+    def __init__(self, doc, kind):
+        super().__init__(self.LABELS[kind])
+        self.doc = doc
+        bg = doc.background
+        W, H = bg.width(), bg.height()
+        if kind == "rot_right":
+            fn = lambda p: QPointF(H - p.y(), p.x())  # noqa: E731
+            self.new_bg = bg.transformed(QTransform().rotate(90))
+        elif kind == "rot_left":
+            fn = lambda p: QPointF(p.y(), W - p.x())  # noqa: E731
+            self.new_bg = bg.transformed(QTransform().rotate(-90))
+        elif kind == "flip_h":
+            fn = lambda p: QPointF(W - p.x(), p.y())  # noqa: E731
+            self.new_bg = bg.mirrored(True, False)
+        else:
+            fn = lambda p: QPointF(p.x(), H - p.y())  # noqa: E731
+            self.new_bg = bg.mirrored(False, True)
+        self.new_bg = self.new_bg.convertToFormat(bg.format())
+        self.old_bg = bg
+        self.before, self.after = {}, {}
+        for it in doc.annotations():
+            st = it.get_state()
+            self.before[it] = st
+            self.after[it] = _transform_state(it, st, fn, kind)
+
+    def redo(self):
+        self.doc.set_background(self.new_bg)
+        for it, st in self.after.items():
+            it.set_state(st)
+
+    def undo(self):
+        self.doc.set_background(self.old_bg)
+        for it, st in self.before.items():
+            it.set_state(st)
+
+
+def _transform_state(item, st, fn, kind):
+    """New state of one annotation after the picture is rotated/flipped (fn maps points)."""
+    st = dict(st)
+    origin = QPointF(st["x"], st["y"])
+    if "rect" in st:  # rectangle, ellipse, pixelate, cover, pasted image
+        x, y, w, h = st["rect"]
+        pts = [fn(origin + QPointF(px, py)) for px, py in ((x, y), (x + w, y), (x, y + h),
+                                                           (x + w, y + h))]
+        left, top = min(p.x() for p in pts), min(p.y() for p in pts)
+        right, bottom = max(p.x() for p in pts), max(p.y() for p in pts)
+        st["x"], st["y"] = left, top
+        st["rect"] = [0.0, 0.0, right - left, bottom - top]
+        if isinstance(st.get("image"), QImage):
+            img = st["image"]
+            st["image"] = {"rot_right": lambda: img.transformed(QTransform().rotate(90)),
+                           "rot_left": lambda: img.transformed(QTransform().rotate(-90)),
+                           "flip_h": lambda: img.mirrored(True, False),
+                           "flip_v": lambda: img.mirrored(False, True)}[kind]()
+    elif "p1" in st:  # line, arrow
+        a = fn(origin + QPointF(*st["p1"]))
+        b = fn(origin + QPointF(*st["p2"]))
+        st["x"], st["y"] = a.x(), a.y()
+        st["p1"], st["p2"] = [0.0, 0.0], [b.x() - a.x(), b.y() - a.y()]
+    elif "points" in st:  # freehand, highlighter
+        pts = [fn(origin + QPointF(px, py)) for px, py in st["points"]]
+        if pts:
+            st["x"], st["y"] = pts[0].x(), pts[0].y()
+            st["points"] = [[p.x() - pts[0].x(), p.y() - pts[0].y()] for p in pts]
+    elif st.get("type") == "text":
+        # keep text upright and readable: move its centre with the picture
+        c_local = item.boundingRect().center()
+        c = fn(origin + c_local)
+        st["x"], st["y"] = c.x() - c_local.x(), c.y() - c_local.y()
+    else:  # numbered step (pos is its centre) and anything positioned by a point
+        p = fn(origin)
+        st["x"], st["y"] = p.x(), p.y()
+    return st
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +558,7 @@ class AnnotView(QGraphicsView):
         return self.transform().m11()
 
     def set_zoom(self, z):
+        self._auto_zoom = False  # the user chose a zoom: keep it
         z = max(0.05, min(16.0, z))
         f = z / self.zoom()
         self.scale(f, f)
@@ -490,7 +573,13 @@ class AnnotView(QGraphicsView):
         z = min(1.0, vp.width() / r.width(), vp.height() / r.height())
         self.resetTransform()
         self.scale(z, z)
+        self._auto_zoom = True
         self.zoomChanged.emit(self.zoom())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if getattr(self, "_auto_zoom", False):
+            self.fit()  # window got bigger/smaller: show as much as possible, max 100 %
 
     def showEvent(self, e):
         super().showEvent(e)

@@ -404,6 +404,13 @@ class SettingsDialog(QDialog):
                                    "(off = back to Select)")
         self.keep_tool.setChecked(settings.get("keep_tool"))
         form.addRow(self.keep_tool)
+        self.window_fit = QComboBox()
+        self.window_fit.addItem("Grow to show screenshots at 100 % (never shrinks by itself)",
+                                "grow")
+        self.window_fit.addItem("Keep my window size", "keep")
+        self.window_fit.setCurrentIndex(
+            max(0, self.window_fit.findData(settings.get("window_fit"))))
+        form.addRow("Window size", self.window_fit)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                               QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self._ok)
@@ -423,6 +430,7 @@ class SettingsDialog(QDialog):
         self.s.set("autosave", self.autosave.isChecked())
         self.s.set("copy_on_capture", self.copy.isChecked())
         self.s.set("show_editor_on_capture", self.show_ed.isChecked())
+        self.s.set("window_fit", self.window_fit.currentData())
         self.s.set("quit_mode", self.quit_mode.currentData())
         self.s.set("show_tray", self.show_tray.isChecked())
         self.s.set("close_action", self.close_action.currentData())

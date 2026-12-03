@@ -142,6 +142,29 @@ def action_icon(name, fg=None):
             p.drawEllipse(QPointF(12, 13), 8, 8)
             p.drawPolyline(QPolygonF([QPointF(12, 8.5), QPointF(12, 13), QPointF(15, 15)]))
             p.drawLine(QPointF(9.5, 2.5), QPointF(14.5, 2.5))
+        elif name in ("rot-left", "rot-right"):
+            if name == "rot-left":
+                p.translate(24, 0)
+                p.scale(-1, 1)
+            path = QPainterPath()
+            path.arcMoveTo(QRectF(4, 5, 15, 15), 200)
+            path.arcTo(QRectF(4, 5, 15, 15), 200, -250)
+            p.drawPath(path)
+            p.setBrush(c)
+            p.drawPolygon(QPolygonF([QPointF(17.5, 3.5), QPointF(21, 9.5), QPointF(14.5, 9.8)]))
+        elif name in ("flip-h", "flip-v"):
+            if name == "flip-v":
+                p.translate(24, 0)
+                p.rotate(90)
+            dash = _pen(c, 1.4)
+            dash.setStyle(Qt.PenStyle.DashLine)
+            p.setPen(dash)
+            p.drawLine(QPointF(12, 2.5), QPointF(12, 21.5))
+            p.setPen(_pen(c, 1.6))
+            p.setBrush(c)
+            p.drawPolygon(QPolygonF([QPointF(9.5, 6), QPointF(9.5, 18), QPointF(3, 18)]))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolygon(QPolygonF([QPointF(14.5, 6), QPointF(14.5, 18), QPointF(21, 18)]))
         elif name == "trash":
             p.drawLine(QPointF(4.5, 7), QPointF(19.5, 7))
             p.drawPolyline(QPolygonF([QPointF(9.5, 7), QPointF(9.5, 4), QPointF(14.5, 4),

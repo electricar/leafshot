@@ -346,6 +346,14 @@ class Editor(QMainWindow):
         self.a_delete = A("Delete", self.delete_selected, QKeySequence.StandardKey.Delete)
         self.a_select_all = A("Select all annotations", self.select_all,
                               QKeySequence.StandardKey.SelectAll)
+        self.a_rot_left = A("Rotate left", lambda: self.transform_image("rot_left"),
+                            "Ctrl+Shift+L")
+        self.a_rot_right = A("Rotate right", lambda: self.transform_image("rot_right"),
+                             "Ctrl+Shift+R")
+        self.a_flip_h = A("Flip horizontally (mirror left ↔ right)",
+                          lambda: self.transform_image("flip_h"))
+        self.a_flip_v = A("Flip vertically (mirror top ↕ bottom)",
+                          lambda: self.transform_image("flip_v"))
         self.a_front = A("Bring to front", lambda: self.restack(True), "Ctrl+Shift+Up")
         self.a_back = A("Send to back", lambda: self.restack(False), "Ctrl+Shift+Down")
 
@@ -413,6 +421,15 @@ class Editor(QMainWindow):
         tb.addSeparator()
         tb.addAction(self.a_zoom_fit)
         tb.addAction(self.a_zoom_100)
+        tb.addSeparator()
+        self.rot_btn = QToolButton()
+        self.rot_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.rot_btn.setToolTip("Rotate / flip the screenshot (annotations move along)")
+        rmenu = QMenu(self.rot_btn)
+        for a in (self.a_rot_left, self.a_rot_right, None, self.a_flip_h, self.a_flip_v):
+            rmenu.addSeparator() if a is None else rmenu.addAction(a)
+        self.rot_btn.setMenu(rmenu)
+        tb.addWidget(self.rot_btn)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
 
         # property bar
@@ -547,7 +564,8 @@ class Editor(QMainWindow):
         e = mb.addMenu("&Edit")
         for a in (self.a_undo, self.a_redo, None, self.a_cut, self.a_copy, self.a_paste,
                   self.a_dup, self.a_delete, None, self.a_select_all, None, self.a_front,
-                  self.a_back):
+                  self.a_back, None, self.a_rot_left, self.a_rot_right, self.a_flip_h,
+                  self.a_flip_v):
             e.addSeparator() if a is None else e.addAction(a)
         t = mb.addMenu("&Tools")
         for tid, _, _ in TOOLS:
@@ -577,6 +595,11 @@ class Editor(QMainWindow):
                         (self.a_zoom_fit, "fit"), (self.a_zoom_100, "100")):
             a.setIcon(icons.action_icon(name, fg))
         self.a_close_all.setIcon(icons.action_icon("trash", fg))
+        for a, name in ((self.a_rot_left, "rot-left"), (self.a_rot_right, "rot-right"),
+                        (self.a_flip_h, "flip-h"), (self.a_flip_v, "flip-v")):
+            a.setIcon(icons.action_icon(name, fg))
+        if hasattr(self, "rot_btn"):
+            self.rot_btn.setIcon(icons.action_icon("rot-right", fg))
         if hasattr(self, "delay_btn"):
             self.delay_btn.setIcon(icons.action_icon("clock", fg))
         for key, b in getattr(self, "w_align", {}).items():  # built after the actions
@@ -672,6 +695,7 @@ class Editor(QMainWindow):
         self._update_enabled()
         if save_session:
             self._queue_session(doc)
+        QTimer.singleShot(0, lambda d=doc: self.ensure_fits(d) if d in self.docs else None)
         return doc
 
     def _row_of(self, doc):
@@ -792,6 +816,8 @@ class Editor(QMainWindow):
         self.count_label.setText(f"Screenshots ({n})" if n else "")
         self.a_close_all.setEnabled(n > 0)
         self.clear_btn.setVisible(n > 0)
+        for a in (self.a_rot_left, self.a_rot_right, self.a_flip_h, self.a_flip_v):
+            a.setEnabled(has)
         for a in (self.a_save, self.a_save_as, self.a_save_proj, self.a_dup_tab, self.a_dup_flat,
                   self.a_copy_img, self.a_close, self.a_copy,
                   self.a_cut, self.a_paste, self.a_dup, self.a_delete, self.a_select_all,
@@ -1289,6 +1315,47 @@ class Editor(QMainWindow):
             n += 1
         return n
 
+    # -- rotate / flip ----------------------------------------------------------------
+    def transform_image(self, kind):
+        doc = self.current_doc()
+        if doc is None:
+            return
+        if self._editing_text():
+            doc.scene.focusItem().clearFocus()
+        doc.view.cancel_crop()
+        from .document import TransformCommand
+        doc.undo.push(TransformCommand(doc, kind))
+        if getattr(doc.view, "_auto_zoom", True):
+            doc.view.fit()
+        self.ensure_fits(doc)
+
+    # -- window size: grow so screenshots show at 100 %, never shrink by itself --------
+    def ensure_fits(self, doc=None):
+        doc = doc or self.current_doc()
+        if (doc is None or self.settings.get("window_fit") != "grow" or not self.isVisible()
+                or self.isMaximized() or self.isFullScreen()):
+            return
+        view = doc.view
+        if view.width() < 50:  # not laid out yet
+            return
+        img = doc.background.size()
+        need_w = img.width() + 24 + view.frameWidth() * 2
+        need_h = img.height() + 24 + view.frameWidth() * 2
+        grow_w = max(0, need_w - view.width())
+        grow_h = max(0, need_h - view.height())
+        if not grow_w and not grow_h:
+            return
+        avail = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
+        frame = self.frameGeometry()
+        deco_w, deco_h = frame.width() - self.width(), frame.height() - self.height()
+        new_w = min(self.width() + grow_w, avail.width() - deco_w)
+        new_h = min(self.height() + grow_h, avail.height() - deco_h)
+        # keep the whole window on screen
+        x = min(max(frame.x(), avail.left()), avail.right() + 1 - new_w - deco_w)
+        y = min(max(frame.y(), avail.top()), avail.bottom() + 1 - new_h - deco_h)
+        self.resize(new_w, new_h)
+        self.move(x, y)
+
     # -- zoom ---------------------------------------------------------------------
     def _zoom(self, f):
         doc = self.current_doc()
@@ -1319,6 +1386,7 @@ class Editor(QMainWindow):
         self.show()
         self.raise_()
         self.activateWindow()
+        QTimer.singleShot(0, self.ensure_fits)
 
     def closeEvent(self, e):
         self.settings.set("window_geometry", self.saveGeometry())
@@ -1357,6 +1425,7 @@ Shift while drawing = straight line / square · Esc or right-click = back to Sel
 Ctrl+C / Ctrl+V copy &amp; paste objects (also between screenshots) · Ctrl+D duplicate ·
 Ctrl+X cut · Del delete · Ctrl+A select all · arrow keys nudge (Shift = 10 px) ·
 Ctrl+Shift+Up/Down bring to front / send to back<br>
+Ctrl+Shift+L / Ctrl+Shift+R rotate the screenshot left / right (flip: Edit menu or the ⟳ button)<br>
 Double-click text (or select + Enter) to edit it · Esc finishes editing<br>
 With nothing selected, Ctrl+C copies the whole annotated image<br><br>
 <b>File</b><br>

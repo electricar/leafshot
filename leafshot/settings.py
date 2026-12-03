@@ -21,6 +21,7 @@ DEFAULTS = {
     "copy_on_capture": False,
     "show_editor_on_capture": True,
     "keep_tool": False,
+    "window_fit": "grow",  # grow | keep
     "capture_delay": 0,  # seconds, applies to every capture incl. hotkeys
     "close_action": "background",  # background | quit
     "show_tray": True,
