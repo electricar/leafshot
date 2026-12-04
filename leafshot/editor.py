@@ -275,8 +275,24 @@ class Editor(QMainWindow):
         geo = self.settings.get("window_geometry")
         if geo:
             self.restoreGeometry(geo)
+            self._sanitize_geometry()
         else:
             self.resize(1200, 780)
+
+    def _sanitize_geometry(self):
+        """A remembered non-maximized window that is as big as the screen (or bigger) is
+        hard to handle (title bar can be off-screen): shrink it and centre it."""
+        if self.isMaximized() or self.isFullScreen():
+            return
+        avail = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
+        g = self.frameGeometry()
+        if (g.width() > avail.width() - 24 or g.height() > avail.height() - 24
+                or not avail.contains(g.topLeft())):
+            w = min(self.width(), int(avail.width() * 0.8))
+            h = min(self.height(), int(avail.height() * 0.8))
+            self.resize(w, h)
+            self.move(avail.left() + (avail.width() - w) // 2,
+                      avail.top() + (avail.height() - h) // 2)
 
     # -- construction ---------------------------------------------------------
     def _act(self, text, slot, shortcut=None, icon=None, tip=None):
@@ -1347,13 +1363,20 @@ class Editor(QMainWindow):
             return
         avail = (self.screen() or QGuiApplication.primaryScreen()).availableGeometry()
         frame = self.frameGeometry()
-        deco_w, deco_h = frame.width() - self.width(), frame.height() - self.height()
-        new_w = min(self.width() + grow_w, avail.width() - deco_w)
-        new_h = min(self.height() + grow_h, avail.height() - deco_h)
+        # title bar/borders; some window managers report them late, so assume a sane minimum
+        deco_w = max(frame.width() - self.width(), 2)
+        deco_h = max(frame.height() - self.height(), 40)
+        want_w, want_h = self.width() + grow_w, self.height() + grow_h
+        if want_w + deco_w > avail.width() - 24 or want_h + deco_h > avail.height() - 24:
+            # would fill the screen: let the window manager maximize it, so the title bar,
+            # minimize/restore buttons and resizing keep working (a hand-made screen-sized
+            # window can end up with its title bar off-screen)
+            self.showMaximized()
+            return
         # keep the whole window on screen
-        x = min(max(frame.x(), avail.left()), avail.right() + 1 - new_w - deco_w)
-        y = min(max(frame.y(), avail.top()), avail.bottom() + 1 - new_h - deco_h)
-        self.resize(new_w, new_h)
+        x = min(max(frame.x(), avail.left()), avail.right() + 1 - want_w - deco_w)
+        y = min(max(frame.y(), avail.top()), avail.bottom() + 1 - want_h - deco_h)
+        self.resize(want_w, want_h)
         self.move(x, y)
 
     # -- zoom ---------------------------------------------------------------------
