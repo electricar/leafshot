@@ -708,8 +708,18 @@ QTest.qWait(100)
 check((ed.width(), ed.height()) == (w1, h1), "flipping through tabs keeps the size")
 huge = ed.add_document(mk_image(4000, 3000))
 QTest.qWait(150)
-check(avail.contains(ed.frameGeometry()) and huge.view.zoom() < 1.0,
-      "screenshot larger than the screen: window max screen size, image fitted")
+check(ed.isMaximized() and huge.view.zoom() < 1.0,
+      "screenshot as big as the screen: window gets maximized (title bar stays usable), image fitted")
+ed.showNormal()
+QTest.qWait(100)
+# a remembered screen-sized window is shrunk and centred on the next start
+ed.resize(avail.width() + 50, avail.height() + 50)
+ed.move(-30, -60)
+QTest.qWait(50)
+ed._sanitize_geometry()
+QTest.qWait(50)
+check(ed.width() <= avail.width() * 0.8 + 1 and avail.contains(ed.frameGeometry()),
+      "oversized remembered window is shrunk back onto the screen")
 ed.settings.set("window_fit", "keep")
 ed.resize(900, 600)
 QTest.qWait(50)
